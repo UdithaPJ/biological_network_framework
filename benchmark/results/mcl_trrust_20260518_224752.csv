@@ -1,0 +1,2 @@
+algorithm,dataset,mode,execution_time_seconds,num_nodes,num_edges,timestamp,extra_params
+mcl,trrust,cpu_single,0.105081,2862,8403,20260518_224752,"{""expansion"": 2, ""inflation"": 2.0, ""prune_threshold"": 0.001, ""max_iter"": 100, ""convergence_tol"": 0.0001}"

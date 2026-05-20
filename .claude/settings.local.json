@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python tests/integration_test.py)",
+      "Bash(where python *)",
+      "Bash(pip show *)",
+      "Bash(where conda *)",
+      "Bash(where python3 *)",
+      "Bash(py -0)",
+      "Bash(pip install *)",
+      "Bash(git show *)",
+      "Read(//tmp/**)"
+    ]
+  }
+}

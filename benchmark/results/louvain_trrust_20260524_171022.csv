@@ -1,0 +1,2 @@
+algorithm,dataset,mode,execution_time_seconds,num_nodes,num_edges,timestamp,extra_params
+louvain,trrust,gpu,2.979225,2862,8403,20260524_171022,"{""min_delta_q"": 0.0001, ""max_levels"": 10, ""resolution"": 1.0, ""max_phase1_passes"": 100}"

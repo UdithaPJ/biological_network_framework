@@ -104,9 +104,15 @@ except Exception:
 # ---------------------------------------------------------------------------
 
 _DEFAULT_PARAMS: dict = {
-    "min_delta_q": 1e-4,
-    "max_levels":  10,
-    "resolution":  1.0,
+    "min_delta_q":        1e-4,
+    "max_levels":         10,
+    "resolution":         1.0,
+    # Maximum Phase 1 passes per Louvain level.
+    # Sequential cpu_single converges naturally; parallel modes (cpu_multi,
+    # gpu) use bulk-synchronous moves that can oscillate indefinitely without
+    # this cap.  100 passes is well above the typical convergence point for
+    # GRN-sized graphs while guaranteeing termination.
+    "max_phase1_passes":  100,
 }
 
 
@@ -426,10 +432,18 @@ def _run_louvain(
     resolution: float,
     min_delta_q: float,
     max_levels: int,
-    phase1_fn,           # callable: (adj, comms, degs, m, res, mdq) → (comms, improved)
+    phase1_fn,            # callable: (adj, comms, degs, m, res, mdq) → (comms, improved)
+    max_phase1_passes: int = 100,
 ) -> tuple[np.ndarray, list[list[int]]]:
     """
     Execute the two-phase Louvain loop using a pluggable Phase 1 function.
+
+    ``max_phase1_passes`` caps the inner while-loop for each Louvain level.
+    Sequential (cpu_single) Phase 1 converges monotonically and typically
+    exits long before the cap.  Parallel (cpu_multi / gpu) Phase 1 uses
+    bulk-synchronous moves that can oscillate — two adjacent nodes swapping
+    communities in alternating passes — so the cap is the primary termination
+    condition for those modes.
 
     Returns (final_labels, hierarchy).
     """
@@ -445,11 +459,16 @@ def _run_louvain(
         communities = np.arange(n_cur, dtype=np.int32)
 
         # ---- Phase 1 ----
-        changed = True
-        while changed:
+        # The pass counter prevents infinite oscillation in bulk-synchronous
+        # parallel modes (cpu_multi, gpu).  Sequential cpu_single will exit
+        # naturally via changed=False well before max_phase1_passes.
+        changed   = True
+        pass_num  = 0
+        while changed and pass_num < max_phase1_passes:
             communities, changed = phase1_fn(
                 current_adj, communities, degrees, current_m, resolution, min_delta_q
             )
+            pass_num += 1
 
         # Record community assignments for original nodes at this level
         level_comms = communities[node_to_super]
@@ -502,10 +521,11 @@ def louvain_cpu_single(graph_csr: sp.csr_matrix, params: dict) -> dict:
 
     final_labels, hierarchy = _run_louvain(
         A_sym, m,
-        resolution  = float(p["resolution"]),
-        min_delta_q = float(p["min_delta_q"]),
-        max_levels  = int(p["max_levels"]),
-        phase1_fn   = _phase1_single,
+        resolution        = float(p["resolution"]),
+        min_delta_q       = float(p["min_delta_q"]),
+        max_levels        = int(p["max_levels"]),
+        phase1_fn         = _phase1_single,
+        max_phase1_passes = int(p["max_phase1_passes"]),
     )
     return _build_result(A_sym, final_labels, hierarchy, m, float(p["resolution"]))
 
@@ -551,60 +571,70 @@ def louvain_cpu_multi(
         stacklevel=2,
     )
 
-    p           = _merge_params(params)
-    resolution  = float(p["resolution"])
-    min_delta_q = float(p["min_delta_q"])
-    max_levels  = int(p["max_levels"])
+    p                 = _merge_params(params)
+    resolution        = float(p["resolution"])
+    min_delta_q       = float(p["min_delta_q"])
+    max_levels        = int(p["max_levels"])
+    max_phase1_passes = int(p["max_phase1_passes"])
 
     A_sym = _symmetrize(graph_csr)
     m     = float(A_sym.sum()) / 2.0
 
-    def _phase1_batch(
-        adj_csr: sp.csr_matrix,
-        communities: np.ndarray,
-        degrees: np.ndarray,
-        m_inner: float,
-        res: float,
-        mdq: float,
-    ) -> tuple[np.ndarray, bool]:
-        """Bulk-synchronous batch Phase 1 using ProcessPoolExecutor."""
-        N_inner   = adj_csr.shape[0]
-        n_slots   = int(communities.max()) + 1
-        comm_degs = np.zeros(n_slots, dtype=np.float64)
-        np.add.at(comm_degs, communities, degrees)
+    # Create ONE worker pool for the entire Louvain run.
+    # Previously the pool was spawned and torn down inside _phase1_batch on
+    # every single Phase 1 pass.  On Windows (spawn start method) each pool
+    # creation costs ~0.3–1 s of process start-up per worker, so hundreds of
+    # passes × 4 workers meant minutes of pure overhead before any work.
+    # Hoisting the pool here amortises that cost across all passes and levels.
+    with ProcessPoolExecutor(max_workers=n_workers) as ex:
 
-        chunk_size = max(1, (N_inner + n_workers - 1) // n_workers)
-        batches = [
-            list(range(i, min(i + chunk_size, N_inner)))
-            for i in range(0, N_inner, chunk_size)
-        ]
-        args_list = [
-            (adj_csr.data, adj_csr.indices, adj_csr.indptr,
-             communities, degrees, comm_degs,
-             m_inner, res, mdq, batch)
-            for batch in batches
-        ]
+        def _phase1_batch(
+            adj_csr: sp.csr_matrix,
+            communities: np.ndarray,
+            degrees: np.ndarray,
+            m_inner: float,
+            res: float,
+            mdq: float,
+        ) -> tuple[np.ndarray, bool]:
+            """Bulk-synchronous batch Phase 1 — reuses the outer pool."""
+            N_inner   = adj_csr.shape[0]
+            n_slots   = int(communities.max()) + 1
+            comm_degs = np.zeros(n_slots, dtype=np.float64)
+            np.add.at(comm_degs, communities, degrees)
 
-        with ProcessPoolExecutor(max_workers=n_workers) as ex:
+            chunk_size = max(1, (N_inner + n_workers - 1) // n_workers)
+            batches = [
+                list(range(i, min(i + chunk_size, N_inner)))
+                for i in range(0, N_inner, chunk_size)
+            ]
+            args_list = [
+                (adj_csr.data, adj_csr.indices, adj_csr.indptr,
+                 communities, degrees, comm_degs,
+                 m_inner, res, mdq, batch)
+                for batch in batches
+            ]
+
             all_proposals = list(ex.map(_louvain_batch_worker, args_list))
 
-        # Apply all proposed moves at once
-        improved = False
-        for batch_props in all_proposals:
-            for node_i, new_comm in batch_props:
-                if communities[node_i] != new_comm:
-                    communities[node_i] = new_comm
-                    improved = True
+            # Apply all proposed moves simultaneously (bulk-synchronous update)
+            improved = False
+            for batch_props in all_proposals:
+                for node_i, new_comm in batch_props:
+                    if communities[node_i] != new_comm:
+                        communities[node_i] = new_comm
+                        improved = True
 
-        return communities, improved
+            return communities, improved
 
-    final_labels, hierarchy = _run_louvain(
-        A_sym, m,
-        resolution  = resolution,
-        min_delta_q = min_delta_q,
-        max_levels  = max_levels,
-        phase1_fn   = _phase1_batch,
-    )
+        final_labels, hierarchy = _run_louvain(
+            A_sym, m,
+            resolution        = resolution,
+            min_delta_q       = min_delta_q,
+            max_levels        = max_levels,
+            phase1_fn         = _phase1_batch,
+            max_phase1_passes = max_phase1_passes,
+        )
+
     return _build_result(A_sym, final_labels, hierarchy, m, resolution)
 
 
@@ -660,10 +690,11 @@ def louvain_gpu(graph_csr: sp.csr_matrix, params: dict) -> dict:
         stacklevel=2,
     )
 
-    p           = _merge_params(params)
-    resolution  = float(p["resolution"])
-    min_delta_q = float(p["min_delta_q"])
-    max_levels  = int(p["max_levels"])
+    p                 = _merge_params(params)
+    resolution        = float(p["resolution"])
+    min_delta_q       = float(p["min_delta_q"])
+    max_levels        = int(p["max_levels"])
+    max_phase1_passes = int(p["max_phase1_passes"])
 
     A_sym = _symmetrize(graph_csr)
     m     = float(A_sym.sum()) / 2.0
@@ -701,10 +732,11 @@ def louvain_gpu(graph_csr: sp.csr_matrix, params: dict) -> dict:
 
     final_labels, hierarchy = _run_louvain(
         A_sym, m,
-        resolution  = resolution,
-        min_delta_q = min_delta_q,
-        max_levels  = max_levels,
-        phase1_fn   = _phase1_gpu_wrapper,
+        resolution        = resolution,
+        min_delta_q       = min_delta_q,
+        max_levels        = max_levels,
+        phase1_fn         = _phase1_gpu_wrapper,
+        max_phase1_passes = max_phase1_passes,
     )
     return _build_result(A_sym, final_labels, hierarchy, m, resolution)
 

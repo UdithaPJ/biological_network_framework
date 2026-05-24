@@ -1,0 +1,2 @@
+algorithm,dataset,mode,execution_time_seconds,num_nodes,num_edges,timestamp,extra_params
+pagerank,trrust,cpu_multi,43.576696,2862,8403,20260524_170758,"{""damping"": 0.85, ""max_iter"": 100, ""tolerance"": 1e-06, ""n_workers"": 4}"

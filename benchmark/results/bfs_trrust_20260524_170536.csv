@@ -1,0 +1,2 @@
+algorithm,dataset,mode,execution_time_seconds,num_nodes,num_edges,timestamp,extra_params
+bfs,trrust,cpu_multi,0.000160,2862,8403,20260524_170536,"{""source"": 0, ""max_depth"": 5, ""n_workers"": 4}"

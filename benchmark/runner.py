@@ -74,6 +74,14 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 
+from optimizer.gpu_config import apply_config, print_gpu_summary
+
+
+# Print the detected GPU configuration once, at runner startup.
+# Cached at module level so subsequent apply_config() calls are free.
+print_gpu_summary()
+
+
 # ---------------------------------------------------------------------------
 # Optional GPU setup — CuPy preferred, PyCUDA as fallback
 #
@@ -346,9 +354,22 @@ def run_benchmark(
 
         print(f"[RUN]   {algorithm_name}.{func_name}({dataset_name}) …")
 
+        # Architecture-aware parameter injection.
+        # Only the GPU mode genuinely needs hardware-tuned recommendations;
+        # CPU modes still get the merged dict so any user-supplied params
+        # carry through unchanged.
+        call_kwargs = dict(algo_kwargs)
+        if mode == "gpu":
+            tuned_params = apply_config(
+                algorithm_name,
+                graph,
+                call_kwargs.get("params", {}),
+            )
+            call_kwargs["params"] = tuned_params
+
         try:
             with BenchmarkTimer(mode) as timer:
-                raw = fn(graph, **algo_kwargs)
+                raw = fn(graph, **call_kwargs)
         except Exception as exc:  # noqa: BLE001 — surface algorithm errors
             print(f"[ERROR] '{mode}' mode raised {type(exc).__name__}: {exc}")
             continue

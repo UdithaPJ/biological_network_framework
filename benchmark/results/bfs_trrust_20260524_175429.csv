@@ -1,0 +1,2 @@
+algorithm,dataset,mode,execution_time_seconds,num_nodes,num_edges,timestamp,extra_params
+bfs,trrust,gpu,0.333603,2862,8403,20260524_175429,"{""source"": 0, ""max_depth"": 5, ""use_bitmap_frontier"": true, ""block_size"": 64, ""use_direction_opt"": false, ""low_sm_mode"": true, ""use_chunking"": false}"

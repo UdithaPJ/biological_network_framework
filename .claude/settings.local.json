@@ -9,7 +9,12 @@
       "Bash(py -0)",
       "Bash(pip install *)",
       "Bash(git show *)",
-      "Read(//tmp/**)"
+      "Read(//tmp/**)",
+      "Bash(python -c \"import pycuda\")",
+      "Bash(python -c \"import pytest; print\\(pytest.__version__\\)\")",
+      "Bash(python -m pytest tests/test_gpu_config.py -v)",
+      "Bash(python optimizer/gpu_config.py)",
+      "Bash(python -m pytest tests/ -v)"
     ]
   }
 }

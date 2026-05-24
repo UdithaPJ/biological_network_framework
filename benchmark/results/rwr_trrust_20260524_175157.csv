@@ -1,0 +1,2 @@
+algorithm,dataset,mode,execution_time_seconds,num_nodes,num_edges,timestamp,extra_params
+rwr,trrust,gpu,0.970539,2862,8403,20260524_175157,"{""restart_prob"": 0.3, ""max_iter"": 100, ""tolerance"": 1e-06, ""seed_nodes"": [0], ""precision"": ""float32"", ""block_size"": 64, ""use_zero_copy"": true, ""batch_seeds"": false, ""low_sm_mode"": true, ""use_chunking"": false}"

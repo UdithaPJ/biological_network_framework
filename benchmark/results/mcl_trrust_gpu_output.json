@@ -2864,7 +2864,7 @@
     0
   ],
   "num_clusters": 472,
-  "iterations": 16,
+  "iterations": 21,
   "converged": true,
   "note": "Graph was symmetrized for MCL. Original edge directions not preserved."
 }
